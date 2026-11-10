@@ -17,9 +17,10 @@
 
 # 20260831 ++ RG #blast_radius_stops_here
 # Every service below carries mem_limit / cpus / pids_limit and a capped log driver.
-# This host is not dedicated: other services live on it
-# too. Without a ceiling, an OOM here does not take down InkLess, it takes down the
-# rest of them with it. The numbers are deliberately
+# 20261110 ** RG #host_moved
+# This host is not dedicated: other services live on it too.
+# Without a ceiling, an OOM here does not take down InkLess, it takes down the rest
+# of them with it. The numbers are deliberately
 # generous — they are a fence against runaway, not a tuning exercise.
 
 x-inkless: &inkless
