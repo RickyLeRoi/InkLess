@@ -25,7 +25,15 @@ function constantTimeEquals(a, b) {
  * @param {any} options
  */
 export async function adminRoutes(fastify, options) {
-  const { config, moderateMessage, escalation, printQueue, matchKofiDonation } = options;
+  const {
+    config,
+    moderateMessage,
+    escalation,
+    printQueue,
+    matchKofiDonation,
+    retryPrint,
+    jobEvents
+  } = options;
 
   // 20260831 ++ RG #admin_rate_limit
   // Basic auth on its own has no lockout: without this, a weak admin password can be
@@ -196,6 +204,27 @@ export async function adminRoutes(fastify, options) {
       };
     }
   );
+
+  fastify.get('/jobs/unfinished', async () => {
+    const unfinished = await retryPrint.listUnfinished();
+    return {
+      items: unfinished.map((/** @type {any} */ { job, message }) => ({
+        id: job.id,
+        status: job.status,
+        failureReason: job.failureReason,
+        amountCents: job.amountCents,
+        text: message?.text ?? null,
+        createdAt: job.createdAt.toISOString()
+      }))
+    };
+  });
+
+  fastify.post('/jobs/:id/retry', async (request) => {
+    const { id } = /** @type {{ id: string }} */ (request.params);
+    const job = await retryPrint.execute(id);
+    jobEvents.publish(job.id, job.toPublicJSON());
+    return { id: job.id, status: job.status };
+  });
 
   // Donations KofiPaymentAdapter could not place on a job by itself — see
   // #kofi_unmatched_fallback in KofiPaymentAdapter.js.

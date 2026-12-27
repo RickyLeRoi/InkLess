@@ -25,6 +25,13 @@ class PrintTicket:
         )
 
 
+class JobRefusedError(Exception):
+    """The backend answered, and the answer is that this job is not in that state.
+
+    Unlike a network failure, asking again cannot change it.
+    """
+
+
 class PrinterPort(Protocol):
     """The thermal printer, or something pretending to be one."""
 

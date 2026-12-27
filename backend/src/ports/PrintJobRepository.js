@@ -12,6 +12,8 @@
  * @property {(id: string) => Promise<import('../domain/PrintJob.js').PrintJob | null>} findById
  * @property {FindByPaymentRef} findByPaymentRef
  * @property {() => Promise<import('../domain/PrintJob.js').PrintJob[]>} findQueued
+ * @property {() => Promise<import('../domain/PrintJob.js').PrintJob[]>} findUnfinished paid
+ *   jobs that failed, or started and never reported back
  */
 
 export {};

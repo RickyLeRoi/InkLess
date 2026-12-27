@@ -15,6 +15,8 @@ from .worker import PrintWorker
 
 logger = logging.getLogger("inkless")
 
+CATCH_UP_SECONDS = 60
+
 
 def build_printer(settings: Settings):
     if settings.printer_kind == "escpos":
@@ -88,6 +90,17 @@ def main() -> None:
             # cost a full reconnect window before the process may exit.
             stopping.wait(settings.reconnect_seconds)
 
+    def catch_up_loop() -> None:
+        # 20261227 ++ RG #catch_up_without_a_reconnect
+        # The replay used to run only on reconnect, so on a stream that never drops a
+        # ticket missed or given up on would wait for the next restart.
+        while not stopping.wait(CATCH_UP_SECONDS):
+            try:
+                for ticket in backend.pending_tickets():
+                    worker.submit(ticket)
+            except Exception as error:  # noqa: BLE001 - the next round is a minute away
+                logger.warning("periodic catch-up failed: %s", error)
+
     # 20260831 ** RG #clean_sigterm
     # The link runs on a daemon thread and the main thread only parks on the event.
     # Reading the stream means sitting inside a blocking recv, and a signal cannot get
@@ -108,6 +121,7 @@ def main() -> None:
 
     logger.info("daemon up, printer kind=%s recorder=%s", settings.printer_kind, settings.recorder_kind)
     link.start()
+    threading.Thread(target=catch_up_loop, name="catch-up", daemon=True).start()
 
     # Interruptible on the main thread, so the handler above runs and releases this.
     stopping.wait()

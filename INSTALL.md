@@ -224,11 +224,25 @@ docker compose -f docker/docker-compose.homeserver.yml logs -f inkless-backend
 Lo schema del database si applica da solo alla prima apertura, migrazioni comprese. Non c'è
 nessun comando di migrazione da lanciare a mano.
 
-Il volume `inkless-data` contiene il database: **è l'unica cosa da salvare**.
+Il database è **l'unica cosa da salvare**. Il backup passa dal container e non dal nome del
+volume: Compose ci mette davanti il nome del progetto (di norma `docker_inkless-data`), e con
+un nome sbagliato `docker run -v` crea un volume vuoto e archivia quello, senza errori.
 
 ```bash
-docker run --rm -v inkless-data:/data -v "$PWD:/backup" alpine \
-  tar czf /backup/inkless-$(date +%F).tar.gz -C /data .
+F=inkless-$(date +%F).db
+docker exec inkless-backend rm -f /app/data/backup.db
+docker exec inkless-backend node -e "const { DatabaseSync } = require('node:sqlite'); new DatabaseSync('/app/data/inkless.db').exec(\"VACUUM INTO '/app/data/backup.db'\")"
+docker cp inkless-backend:/app/data/backup.db "$F"
+docker exec inkless-backend rm /app/data/backup.db
+```
+
+`VACUUM INTO` fa una copia coerente anche a servizio acceso. Se `DATABASE_PATH` non è quello
+di default, cambia il percorso. Poi controlla che dentro ci sia qualcosa:
+
+```bash
+docker cp "$F" inkless-backend:/app/data/check.db
+docker exec inkless-backend node -e "const { DatabaseSync } = require('node:sqlite'); console.log(new DatabaseSync('/app/data/check.db').prepare('SELECT COUNT(*) AS messages FROM messages').get())"
+docker exec inkless-backend rm -f /app/data/check.db /app/data/check.db-wal /app/data/check.db-shm
 ```
 
 ### Se sul server c'è già uno stack Compose
@@ -285,6 +299,13 @@ va creata prima e assegnata all'utente che gira nel container: `chown 1000:1000`
 non gira come root e il filesystem è read-only tranne quel percorso.
 
 In entrambi gli scenari, **non lanciare i due stack insieme**: userebbero lo stesso database.
+
+### Webhook Stripe
+
+L'endpoint nella dashboard Stripe deve ricevere **due** eventi:
+`checkout.session.completed` e `checkout.session.async_payment_succeeded`. Il secondo arriva
+solo con i metodi a conferma differita (SEPA e simili): se manca, quei pagamenti vengono
+incassati ma la stampa non parte.
 
 ---
 
@@ -524,6 +545,8 @@ lo descrivono.
 | `502 Bad Gateway` sul sito | il backend non è su, o non è sulla stessa `backend_net`. Provalo da dentro nginx con la `exec wget` del passo 5 |
 | La pagina del lavoro resta ferma su "in coda" | qualcosa bufferizza l'SSE. Se hai messo un altro proxy davanti a nginx, gli serve `proxy_buffering off` sulla rotta dello stream |
 | Nessun pagamento risulta mai confermato, su PayPal | `PAYPAL_WEBHOOK_ID` non è quello dell'endpoint registrato. Entra nel payload firmato, quindi sbagliarlo fa fallire la verifica di tutto senza distinzione |
+| Una stampa pagata è fallita, o resta "in stampa" | risolvi il problema della stampante, poi dalla dashboard admin, riquadro *Stampe pagate e non concluse*, premi **Ristampa**. Se risulta ancora "in stampa" guarda prima la carta: potrebbe essere già uscita |
+| Una donazione Ko-fi non ha stampato niente | è nella dashboard admin, riquadro *Donazioni Ko-fi da abbinare*: codice mancante, importo sotto la tariffa o job già pagato |
 | Il video non arriva | l'utente ha pagato sotto la soglia della clip, oppure `UPLOADER_KIND=s3` con credenziali vuote |
 
 Log utili:

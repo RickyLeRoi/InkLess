@@ -20,6 +20,7 @@ import { ListBoard } from './application/ListBoard.js';
 import { MatchKofiDonation } from './application/MatchKofiDonation.js';
 import { ModerateMessage } from './application/ModerateMessage.js';
 import { RequestPrint } from './application/RequestPrint.js';
+import { RetryPrint } from './application/RetryPrint.js';
 import { SubmitMessage } from './application/SubmitMessage.js';
 import { TrackPrintJob } from './application/TrackPrintJob.js';
 
@@ -107,6 +108,7 @@ export function composeApp(config, overrides = {}) {
     }),
     confirmPaymentByProvider,
     matchKofiDonation: new MatchKofiDonation({ messages, jobs, unmatchedDonations, printQueue }),
+    retryPrint: new RetryPrint({ messages, jobs, printQueue }),
     trackPrintJob: new TrackPrintJob({ messages, jobs })
   };
 }

@@ -13,6 +13,9 @@ function fakeRepos() {
   const jobsByPaymentRef = new Map();
   /** @type {any[]} */
   const savedDonations = [];
+  /** @param {any} donation */
+  const sameTransaction = (donation) => (/** @type {any} */ other) =>
+    other.kofiTransactionId === donation.kofiTransactionId;
 
   return {
     jobs: {
@@ -24,12 +27,31 @@ function fakeRepos() {
     unmatchedDonations: {
       /** @param {any} donation */
       async save(donation) {
-        savedDonations.push(donation);
+        if (!savedDonations.some(sameTransaction(donation))) savedDonations.push(donation);
+      },
+      /** @param {string} kofiTransactionId */
+      async findByTransactionId(kofiTransactionId) {
+        return savedDonations.find(sameTransaction({ kofiTransactionId })) ?? null;
+      },
+      /**
+       * @param {string} id
+       * @param {string} jobId
+       */
+      async markMatched(id, jobId) {
+        savedDonations.find((donation) => donation.id === id).matchedJobId = jobId;
       }
     },
     jobsByPaymentRef,
     savedDonations
   };
+}
+
+/**
+ * @param {string} id
+ * @param {{ amountCents?: number, isAwaitingPayment?: boolean }} [state]
+ */
+function bookedJob(id, { amountCents = 1, isAwaitingPayment = true } = {}) {
+  return { id, amountCents, isAwaitingPayment };
 }
 
 /**
@@ -116,18 +138,22 @@ describe('KofiPaymentAdapter.verifyCallback', () => {
   });
 
   it('confirms payment when the payer carried the code in the message', async () => {
-    repos.jobsByPaymentRef.set('INK-ABCDEF', { id: 'job-1' });
+    repos.jobsByPaymentRef.set('INK-ABCDEF', bookedJob('job-1'));
 
     const confirmation = await buildAdapter(repos).verifyCallback(
       donationBody({ message: 'un caffè per te! INK-ABCDEF grazie', amount: '1.00' })
     );
 
-    assert.deepEqual(confirmation, { paymentRef: 'INK-ABCDEF', amountCents: 100, paid: true });
-    assert.equal(repos.savedDonations.length, 0);
+    assert.deepEqual(confirmation, {
+      paymentRef: 'INK-ABCDEF',
+      amountCents: 100,
+      paid: true,
+      receiptId: repos.savedDonations[0].id
+    });
   });
 
   it('finds the code in from_name when the message is empty', async () => {
-    repos.jobsByPaymentRef.set('INK-ZZYYXX', { id: 'job-2' });
+    repos.jobsByPaymentRef.set('INK-ZZYYXX', bookedJob('job-2'));
 
     const confirmation = await buildAdapter(repos).verifyCallback(
       donationBody({ message: '', fromName: 'INK-ZZYYXX' })
@@ -157,6 +183,43 @@ describe('KofiPaymentAdapter.verifyCallback', () => {
     assert.equal(repos.savedDonations.length, 1);
   });
 
+  it('keeps a donation below the requested tier for the admin', async () => {
+    repos.jobsByPaymentRef.set('INK-ABCDEF', bookedJob('job-1', { amountCents: 200 }));
+
+    const confirmation = await buildAdapter(repos).verifyCallback(
+      donationBody({ message: 'INK-ABCDEF', amount: '1.00' })
+    );
+
+    assert.equal(confirmation.paid, false);
+    assert.equal(repos.savedDonations.length, 1);
+    assert.equal(repos.savedDonations[0].matchedJobId, null);
+  });
+
+  it('keeps a second donation for a job that is already paid', async () => {
+    repos.jobsByPaymentRef.set('INK-ABCDEF', bookedJob('job-1', { isAwaitingPayment: false }));
+
+    const confirmation = await buildAdapter(repos).verifyCallback(
+      donationBody({ message: 'INK-ABCDEF', amount: '5.00' })
+    );
+
+    assert.equal(confirmation.paid, false);
+    assert.equal(repos.savedDonations.length, 1);
+  });
+
+  it('does not log a retried webhook twice, nor pay with it twice', async () => {
+    repos.jobsByPaymentRef.set('INK-ABCDEF', bookedJob('job-1'));
+    const adapter = buildAdapter(repos);
+    const body = donationBody({ message: 'INK-ABCDEF', transactionId: 'tx-1' });
+
+    const first = await adapter.verifyCallback(body);
+    await adapter.settleReceipt(first.receiptId ?? '', 'job-1');
+    const retry = await adapter.verifyCallback(body);
+
+    assert.equal(first.paid, true);
+    assert.equal(retry.paid, false);
+    assert.equal(repos.savedDonations.length, 1);
+  });
+
   it('ignores anything that is not a donation or a subscription payment', async () => {
     const confirmation = await buildAdapter(repos).verifyCallback(
       donationBody({ type: 'Shop Order' })
@@ -167,17 +230,19 @@ describe('KofiPaymentAdapter.verifyCallback', () => {
   });
 
   it('accepts a membership subscription payment exactly like a donation', async () => {
-    repos.jobsByPaymentRef.set('INK-SUBSCR', { id: 'job-4' });
+    repos.jobsByPaymentRef.set('INK-SUBSCR', bookedJob('job-4'));
 
     const confirmation = await buildAdapter(repos).verifyCallback(
       donationBody({ type: 'Subscription', message: 'grazie ancora INK-SUBSCR', amount: '3.00' })
     );
 
-    assert.deepEqual(confirmation, { paymentRef: 'INK-SUBSCR', amountCents: 300, paid: true });
+    assert.equal(confirmation.paymentRef, 'INK-SUBSCR');
+    assert.equal(confirmation.amountCents, 300);
+    assert.equal(confirmation.paid, true);
   });
 
   it('parses the amount without ever going through a float', async () => {
-    repos.jobsByPaymentRef.set('INK-CENTS1', { id: 'job-3' });
+    repos.jobsByPaymentRef.set('INK-CENTS1', bookedJob('job-3'));
 
     const confirmation = await buildAdapter(repos).verifyCallback(
       donationBody({ message: 'INK-CENTS1', amount: '0.29' })

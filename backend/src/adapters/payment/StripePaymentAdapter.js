@@ -7,6 +7,14 @@ const STRIPE_API = 'https://api.stripe.com/v1';
 const CURRENCY = 'eur';
 const SIGNATURE_TOLERANCE_SECONDS = 300;
 
+// 20261227 ++ RG #delayed_methods_settle_later
+// SEPA and the like complete the session as "unpaid" and confirm days later with a
+// second event. Listening to the first one only took the money and printed nothing.
+const PAID_EVENTS = Object.freeze([
+  'checkout.session.completed',
+  'checkout.session.async_payment_succeeded'
+]);
+
 /**
  * Talks to Stripe over its REST API rather than the SDK: the two calls we need are
  * a form POST and an HMAC check, which is not worth a dependency tree.
@@ -106,7 +114,7 @@ export class StripePaymentAdapter {
     return {
       paymentRef: session.id,
       amountCents: session.amount_total,
-      paid: event.type === 'checkout.session.completed' && session.payment_status === 'paid'
+      paid: PAID_EVENTS.includes(event.type) && session.payment_status === 'paid'
     };
   }
 }

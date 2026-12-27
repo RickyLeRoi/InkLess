@@ -86,6 +86,8 @@ export function AdminPage() {
   const [kofiDonations, setKofiDonations] = useState(/** @type {any[]} */ ([]));
   const [kofiJobDrafts, setKofiJobDrafts] = useState(/** @type {Record<string, string>} */ ({}));
 
+  const [unfinishedJobs, setUnfinishedJobs] = useState(/** @type {any[]} */ ([]));
+
   const reload = useCallback(() => {
     if (!authed) return;
     // The appeals view is the rejected list with the ones nobody contested removed:
@@ -113,6 +115,33 @@ export function AdminPage() {
   }, [authed]);
 
   useEffect(reloadKofi, [reloadKofi]);
+
+  const reloadJobs = useCallback(() => {
+    if (!authed) return;
+    adminFetch('/jobs/unfinished')
+      .then((data) => setUnfinishedJobs(data.items))
+      .catch((caught) => setError(caught.message));
+  }, [authed]);
+
+  useEffect(reloadJobs, [reloadJobs]);
+
+  /** @param {any} job */
+  async function retryJob(job) {
+    const stillPrinting = job.status === 'printing';
+    if (
+      stillPrinting &&
+      !window.confirm('Risulta ancora in stampa. Controlla la carta: se è già uscita, uscirà due volte.')
+    ) {
+      return;
+    }
+    try {
+      await adminFetch(`/jobs/${job.id}/retry`, { method: 'POST' });
+      setNotice('Rimesso in coda.');
+      reloadJobs();
+    } catch (caught) {
+      setError(caught.message);
+    }
+  }
 
   /** @param {string} donationId */
   async function matchKofi(donationId) {
@@ -241,7 +270,7 @@ export function AdminPage() {
       const outcome = await adminFetch('/moderation/escalate', { method: 'POST' });
       setNotice(
         outcome.ran
-          ? `Esaminati ${outcome.examined}: ${outcome.approved} pubblicati, ${outcome.rejected} scartati, ${outcome.keptForHuman} a te, ${outcome.retryable} da riprovare.`
+          ? `Esaminati ${outcome.examined}: ${outcome.approved} pubblicati, ${outcome.rejected} scartati, ${outcome.keptForHuman} a te, ${outcome.retryable} da riprovare, ${outcome.skipped} cambiati nel frattempo.`
           : `Batch non partito: ${outcome.reason}.`
       );
       reload();
@@ -273,11 +302,31 @@ export function AdminPage() {
       ) : null}
       {notice ? <div className="notice">{notice}</div> : null}
 
+      {unfinishedJobs.length > 0 ? (
+        <div className="admin-row">
+          <h3>Stampe pagate e non concluse</h3>
+          {unfinishedJobs.map((job) => (
+            <div key={job.id} className="handle-row">
+              <span className="muted">
+                {new Date(job.createdAt).toLocaleString('it-IT')} -{' '}
+                {(job.amountCents / 100).toFixed(2)} € -{' '}
+                {job.status === 'printing' ? 'in stampa' : `fallita: ${job.failureReason ?? 'motivo ignoto'}`}
+                {job.text ? ` - "${job.text}"` : ''}
+              </span>
+              <button className="ghost" onClick={() => retryJob(job)}>
+                Ristampa
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {kofiDonations.length > 0 ? (
         <div className="admin-row">
           <h3>Donazioni Ko-fi da abbinare</h3>
           <p className="muted">
-            Il codice non è arrivato o non combaciava con nessun job: cerca l&apos;id del
+            Donazioni che non hanno fatto partire una stampa: codice mancante o sbagliato,
+            importo troppo basso, oppure job già pagato. Cerca l&apos;id del
             print job (dalla pagina /job/... del pagante) e abbinalo qui a mano.
           </p>
           {kofiDonations.map((donation) => (

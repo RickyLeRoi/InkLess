@@ -35,9 +35,12 @@ export const VIDEO_THRESHOLD_CENTS = 200;
 const ALLOWED_TRANSITIONS = Object.freeze({
   awaiting_payment: [PrintJobStatus.QUEUED, PrintJobStatus.FAILED],
   queued: [PrintJobStatus.PRINTING, PrintJobStatus.FAILED],
-  printing: [PrintJobStatus.COMPLETED, PrintJobStatus.FAILED],
+  // 20261227 ** RG #paid_job_must_be_recoverable
+  // Back to queued only by hand, from the admin panel: a crash mid-print leaves the job
+  // here for ever, and nobody but a person can tell whether the paper came out.
+  printing: [PrintJobStatus.COMPLETED, PrintJobStatus.FAILED, PrintJobStatus.QUEUED],
   completed: [],
-  failed: []
+  failed: [PrintJobStatus.QUEUED]
 });
 
 /**
@@ -138,6 +141,11 @@ export class PrintJob {
   }
 
   /** @returns {boolean} */
+  get isAwaitingPayment() {
+    return this.status === PrintJobStatus.AWAITING_PAYMENT;
+  }
+
+  /** @returns {boolean} */
   get includesVideo() {
     return this.amountCents >= VIDEO_THRESHOLD_CENTS;
   }
@@ -156,8 +164,26 @@ export class PrintJob {
     this.status = next;
   }
 
+  /**
+   * 20261227 ** RG #start_is_retried
+   * The node repeats this call when the answer got lost on the way back, so a job
+   * already printing is a repeat and not a conflict.
+   */
   start() {
+    if (this.status === PrintJobStatus.PRINTING) return;
     this.#transitionTo(PrintJobStatus.PRINTING);
+  }
+
+  /**
+   * Puts a failed or stuck job back in the queue, for the admin's "print again". An
+   * unpaid job may also move to queued, but only through markPaid().
+   */
+  requeue() {
+    if (this.isAwaitingPayment) {
+      throw new IllegalTransitionError(this.status, PrintJobStatus.QUEUED);
+    }
+    this.#transitionTo(PrintJobStatus.QUEUED);
+    this.failureReason = null;
   }
 
   /**

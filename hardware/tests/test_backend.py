@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from inkless.backend import HttpBackend  # noqa: E402
+from inkless.ports import JobRefusedError  # noqa: E402
 
 RECEIVED: list[dict] = []
 
@@ -27,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
                 "body": self.rfile.read(length).decode("utf-8") if length else "",
             }
         )
-        self.send_response(200)
+        self.send_response(409 if "/job-done/" in self.path else 200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b"{}")
@@ -96,6 +97,10 @@ class HttpBackendTest(unittest.TestCase):
         self.backend.report_started("job-1")
 
         self.assertEqual(RECEIVED[0]["authorization"], "Bearer test-token")
+
+    def test_tells_a_refusal_from_a_network_failure(self) -> None:
+        with self.assertRaises(JobRefusedError):
+            self.backend.report_started("job-done")
 
     def test_parses_the_catch_up_queue(self) -> None:
         tickets = self.backend.pending_tickets()

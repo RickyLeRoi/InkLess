@@ -8,11 +8,12 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterator
 
-from .ports import PrintTicket
+from .ports import JobRefusedError, PrintTicket
 
 logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = 10
+REFUSED_STATUSES = (404, 409)
 
 # 20260831 ++ RG #stream_needs_a_timeout
 # The event stream was opened with no timeout at all: a backend that accepted the
@@ -59,15 +60,23 @@ class HttpBackend:
         payload = self._request("GET", "/internal/jobs/queued")
         return [PrintTicket.from_payload(item) for item in payload.get("items", [])]
 
+    def _report(self, job_id: str, outcome: str, payload: dict | None = None) -> None:
+        try:
+            self._request("POST", f"/internal/jobs/{job_id}/{outcome}", payload)
+        except urllib.error.HTTPError as error:
+            if error.code in REFUSED_STATUSES:
+                raise JobRefusedError(f"{outcome} refused with {error.code}") from error
+            raise
+
     def report_started(self, job_id: str) -> None:
-        self._request("POST", f"/internal/jobs/{job_id}/start")
+        self._report(job_id, "start")
 
     def report_completed(self, job_id: str, video_url: str | None) -> None:
         payload = {"videoUrl": video_url} if video_url else {}
-        self._request("POST", f"/internal/jobs/{job_id}/complete", payload)
+        self._report(job_id, "complete", payload)
 
     def report_failed(self, job_id: str, reason: str) -> None:
-        self._request("POST", f"/internal/jobs/{job_id}/fail", {"reason": reason[:200]})
+        self._report(job_id, "fail", {"reason": reason[:200]})
 
     def stream_tickets(self) -> Iterator[PrintTicket]:
         """Yields tickets as the backend pushes them over SSE.

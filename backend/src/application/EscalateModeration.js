@@ -31,6 +31,11 @@ const NON_LINGUISTIC_REASONS = Object.freeze([
   'shouting'
 ]);
 
+// 20261227 ++ RG #model_never_sees_the_handle
+// The model is shown the body only, so its "safe" says nothing about the name the
+// message is signed with. Every handle_* reason therefore stays with a person.
+const HANDLE_REASON_PREFIX = 'handle_';
+
 /** Says in the admin queue why a published message came back. */
 export const LLM_TAKEDOWN_REASON = 'llm_takedown';
 
@@ -94,7 +99,8 @@ export class EscalateModeration {
       rejected: 0,
       recalled: 0,
       keptForHuman: 0,
-      retryable: 0
+      retryable: 0,
+      skipped: 0
     };
 
     try {
@@ -106,15 +112,25 @@ export class EscalateModeration {
 
       // Sequential on purpose: one model serves this box, and parallel requests there
       // buy latency rather than throughput.
-      for (const message of batch) {
-        const context = await this.#contextFor(message);
-        const result = await this.llm.evaluate(message.text, context);
+      for (const queued of batch) {
+        const context = await this.#contextFor(queued);
+        const result = await this.llm.evaluate(queued.text, context);
         summary.examined += 1;
 
         if (result.reasons.some((reason) => reason.startsWith(LLM_FAILURE_PREFIX))) {
           // The model never actually judged this one. Leaving the flag unset is what
           // lets the next batch pick it up again instead of parking it on the admin.
           summary.retryable += 1;
+          continue;
+        }
+
+        // 20261227 ** RG #stale_batch_overwrote_the_admin
+        // The model takes seconds per message and the batch was read before the first
+        // call. Whoever moderated in the meantime wins: the verdict is about a message
+        // that no longer exists in that form.
+        const message = await this.messages.findById(queued.id);
+        if (!message || changedSince(queued, message)) {
+          summary.skipped += 1;
           continue;
         }
 
@@ -147,7 +163,7 @@ export class EscalateModeration {
       // except the reviewed stamp, and approve() on an approved message would throw.
       if (published) return;
 
-      if (this.#reasonsFor(message, context).some((r) => NON_LINGUISTIC_REASONS.includes(r))) {
+      if (this.#reasonsFor(message, context).some(isBeyondTheModel)) {
         summary.keptForHuman += 1;
         return;
       }
@@ -205,4 +221,25 @@ export class EscalateModeration {
     const result = await this.moderation.evaluate(message.text);
     return { reasons: result.reasons, matches: result.matches ?? [] };
   }
+}
+
+/**
+ * @param {string} reason
+ * @returns {boolean}
+ */
+function isBeyondTheModel(reason) {
+  return NON_LINGUISTIC_REASONS.includes(reason) || reason.startsWith(HANDLE_REASON_PREFIX);
+}
+
+/**
+ * @param {import('../domain/Message.js').Message} before
+ * @param {import('../domain/Message.js').Message} now
+ * @returns {boolean}
+ */
+function changedSince(before, now) {
+  return (
+    before.status !== now.status ||
+    before.text !== now.text ||
+    before.handleCensored !== now.handleCensored
+  );
 }

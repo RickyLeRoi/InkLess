@@ -367,3 +367,74 @@ describe('what the model may publish', () => {
     assert.equal((await escalationFor(llm).run()).approved, 1);
   });
 });
+
+describe('a handle the model never sees', () => {
+  /** @param {string} reason */
+  async function seedHeldForHandle(reason) {
+    const message = Message.submit({ text: 'buona giornata', authorInstagram: '@qualcuno' });
+    message.recordModeration([reason]);
+    await repository.save(message);
+    return message;
+  }
+
+  for (const reason of ['handle_blasphemy', 'handle_ambiguous', 'handle_oversized']) {
+    it(`keeps a message held for ${reason} in front of a person`, async () => {
+      const message = await seedHeldForHandle(reason);
+      const llm = new ScriptedLlm(() => result(ModerationVerdict.AUTO_APPROVE));
+
+      const outcome = await escalationFor(llm).run();
+
+      assert.equal(outcome.approved, 0);
+      assert.equal(outcome.keptForHuman, 1);
+      const stored = await repository.findById(message.id);
+      assert.equal(stored?.status, 'pending');
+      assert.ok(stored?.needsHuman);
+    });
+  }
+});
+
+describe('an admin working while the batch runs', () => {
+  /**
+   * @param {Message} message
+   * @param {(fresh: Message) => void} moderate
+   * @param {import('../../src/ports/ModerationPort.js').ModerationVerdictValue} verdict
+   */
+  async function runWhileModerating(message, moderate, verdict) {
+    const llm = new ScriptedLlm(() => result(verdict));
+    llm.evaluate = async () => {
+      const fresh = await repository.findById(message.id);
+      assert.ok(fresh);
+      moderate(fresh);
+      await repository.save(fresh);
+      return result(verdict);
+    };
+    return escalationFor(llm).run();
+  }
+
+  it('does not republish what was rejected in the meantime', async () => {
+    const message = await seedOne('un messaggio in attesa');
+
+    const outcome = await runWhileModerating(
+      message,
+      (fresh) => fresh.reject(),
+      ModerationVerdict.AUTO_APPROVE
+    );
+
+    assert.equal(outcome.approved, 0);
+    assert.equal(outcome.skipped, 1);
+    assert.equal((await repository.findById(message.id))?.status, 'rejected');
+  });
+
+  it('does not lift a censorship applied in the meantime', async () => {
+    const message = await seedOne('un messaggio pubblicato', 'approved');
+
+    await runWhileModerating(
+      message,
+      (fresh) => fresh.censorWords([1]),
+      ModerationVerdict.AUTO_APPROVE
+    );
+
+    const stored = await repository.findById(message.id);
+    assert.deepEqual(stored?.censoredWords, [1]);
+  });
+});

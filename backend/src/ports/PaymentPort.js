@@ -26,10 +26,13 @@
  * @property {string} paymentRef
  * @property {number} amountCents
  * @property {boolean} paid
+ * @property {string} [receiptId] set by an adapter that logged the payment itself and
+ *   wants to know, through settleReceipt, which job it ended up paying for
  *
  * @typedef {object} PaymentPort
  * @property {(request: CheckoutRequest) => Promise<CheckoutTicket>} createCheckout
  * @property {VerifyCallback} verifyCallback
+ * @property {(receiptId: string, jobId: string) => Promise<void>} [settleReceipt]
  */
 
 /**

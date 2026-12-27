@@ -85,4 +85,14 @@ export class SqlitePrintJobRepository {
       .all();
     return rows.map(toPrintJob);
   }
+
+  /** @returns {Promise<PrintJob[]>} */
+  async findUnfinished() {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM print_jobs WHERE status IN ('failed', 'printing') ORDER BY created_at ASC"
+      )
+      .all();
+    return rows.map(toPrintJob);
+  }
 }

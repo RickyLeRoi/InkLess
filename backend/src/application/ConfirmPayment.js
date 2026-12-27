@@ -32,6 +32,13 @@ export class ConfirmPayment {
     const job = await this.jobs.findByPaymentRef(confirmation.paymentRef);
     if (!job) throw new NotFoundError('PrintJob for payment', confirmation.paymentRef);
 
+    // 20261227 ++ RG #replay_must_not_touch_the_amount
+    // Checked before the amount is read: a second donation carrying the same code used
+    // to rewrite the price of a job that was already printed.
+    if (!job.isAwaitingPayment) {
+      return { queued: false, jobId: job.id, reason: 'already_processed' };
+    }
+
     // 20260903 ** RG #donor_controlled_amount
     // Was a strict equality: fine when the provider itself fixes the checkout amount
     // (Stripe, PayPal), but Ko-fi's payer can type anything on the donation page. A
@@ -44,9 +51,13 @@ export class ConfirmPayment {
     }
     job.amountCents = confirmation.amountCents;
 
-    return queuePaidJob(
+    const result = await queuePaidJob(
       { messages: this.messages, jobs: this.jobs, printQueue: this.printQueue },
       job
     );
+    if (result.queued && confirmation.receiptId) {
+      await this.payments.settleReceipt?.(confirmation.receiptId, job.id);
+    }
+    return result;
   }
 }

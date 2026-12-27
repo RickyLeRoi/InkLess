@@ -252,3 +252,31 @@ describe('takedown from the board', () => {
     assert.equal(job.messageId, created.id);
   });
 });
+
+describe('paid prints that never finished', () => {
+  it('lists them and puts one back in the queue', async () => {
+    const created = await submit({ text: 'un messaggio innocuo' });
+    const { job } = await app.requestPrint.execute({ messageId: created.id, amountCents: 100 });
+    job.markPaid();
+    job.fail('printer offline');
+    await app.jobs.save(job);
+
+    const listed = await server.inject({ url: '/api/admin/jobs/unfinished', headers: ADMIN });
+    const [item] = listed.json().items;
+    assert.equal(item.id, job.id);
+    assert.equal(item.failureReason, 'printer offline');
+
+    const retried = await server.inject({
+      method: 'POST',
+      url: `/api/admin/jobs/${job.id}/retry`,
+      headers: ADMIN
+    });
+    assert.equal(retried.statusCode, 200);
+    assert.equal(retried.json().status, 'queued');
+  });
+
+  it('asks for credentials', async () => {
+    const response = await server.inject({ method: 'POST', url: '/api/admin/jobs/x/retry' });
+    assert.equal(response.statusCode, 401);
+  });
+});

@@ -45,6 +45,12 @@ export class MatchKofiDonation {
     const job = await this.jobs.findById(jobId);
     if (!job) throw new NotFoundError('PrintJob', jobId);
 
+    // 20261227 ++ RG #donation_consumed_by_a_finished_job
+    // Matching it here would print nothing and still take the donation off the list.
+    if (!job.isAwaitingPayment) {
+      throw new ValidationError('This job is already paid: pick one still awaiting payment');
+    }
+
     if (donation.amountCents < job.amountCents) {
       throw new ValidationError('Donation is smaller than the requested job');
     }

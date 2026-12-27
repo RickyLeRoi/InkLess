@@ -29,8 +29,9 @@ const CODE_PATTERN = new RegExp(`INK-[${CODE_ALPHABET}]{${CODE_LENGTH}}`);
  *   inside the payload instead of signing the request; comparison is what stands in
  *   for authentication here.
  * - **No reference comes back.** `verifyCallback` has to find the code this adapter
- *   handed out inside whatever free text the payer typed, and fall back to logging an
- *   unmatched donation when it cannot — see kofi_unmatched_donations in schema.sql.
+ *   handed out inside whatever free text the payer typed. Every donation is logged
+ *   first and marked as matched only once it has queued a print, so whatever does not
+ *   queue one is left for the admin, see kofi_unmatched_donations in schema.sql.
  *
  * Satisfies the PaymentPort contract.
  */
@@ -100,15 +101,14 @@ export class KofiPaymentAdapter {
     const amountCents = centsFromAmount(payload.amount);
     const code = findCode(`${payload.message ?? ''} ${payload.from_name ?? ''}`);
 
-    if (code) {
-      const job = await this.jobs.findByPaymentRef(code);
-      if (job) return { paymentRef: code, amountCents, paid: true };
-    }
-
     // 20260903 ++ RG #kofi_unmatched_fallback
     // No code, or a code that does not name a real job (typo, stale tab): logged for
     // an admin to attach by hand rather than thrown, which would make Ko-fi retry a
     // callback that will never resolve itself. See MatchKofiDonation.
+    //
+    // 20261227 ** RG #no_donation_without_a_trace
+    // Logged before anything is decided, not only when the code is missing: a donation
+    // below the tier, or a second one for a job already paid, used to vanish.
     await this.unmatchedDonations.save({
       id: randomUUID(),
       kofiTransactionId: transactionId,
@@ -121,7 +121,25 @@ export class KofiPaymentAdapter {
       matchedAt: null
     });
 
-    return { paymentRef: '', amountCents, paid: false };
+    const receipt = await this.unmatchedDonations.findByTransactionId(transactionId);
+    const job = code ? await this.jobs.findByPaymentRef(code) : null;
+    const paysForJob =
+      receipt !== null &&
+      receipt.matchedJobId === null &&
+      job !== null &&
+      job.isAwaitingPayment &&
+      amountCents >= job.amountCents;
+
+    if (!code || !paysForJob) return { paymentRef: '', amountCents, paid: false };
+    return { paymentRef: code, amountCents, paid: true, receiptId: receipt.id };
+  }
+
+  /**
+   * @param {string} receiptId
+   * @param {string} jobId
+   */
+  async settleReceipt(receiptId, jobId) {
+    await this.unmatchedDonations.markMatched(receiptId, jobId);
   }
 }
 

@@ -5,12 +5,14 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from types import ModuleType
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from inkless.media import FakeRecorder  # noqa: E402
-from inkless.ports import PrintTicket  # noqa: E402
-from inkless.printer import FakePrinter, render_receipt  # noqa: E402
+from inkless.ports import JobRefusedError, PrintTicket  # noqa: E402
+from inkless.printer import EscPosPrinter, FakePrinter, render_receipt  # noqa: E402
 from inkless.worker import PrintWorker  # noqa: E402
 
 
@@ -137,6 +139,128 @@ class WorkerTest(unittest.TestCase):
 
         self.assertEqual(self.backend.completed, [("job-noclip", None)])
         self.assertEqual(len(self.printer.printed), 1)
+
+
+class FlakyBackend(RecordingBackend):
+    """Raises the scripted errors, one per call, before behaving."""
+
+    def __init__(self, on_start=(), on_complete=()) -> None:
+        super().__init__()
+        self.start_errors = list(on_start)
+        self.complete_errors = list(on_complete)
+
+    def report_started(self, job_id: str) -> None:
+        if self.start_errors:
+            raise self.start_errors.pop(0)
+        super().report_started(job_id)
+
+    def report_completed(self, job_id: str, video_url: str | None) -> None:
+        if self.complete_errors:
+            raise self.complete_errors.pop(0)
+        super().report_completed(job_id, video_url)
+
+
+class ReportingTest(unittest.TestCase):
+    def run_jobs(self, backend: RecordingBackend, *tickets: PrintTicket) -> FakePrinter:
+        printer = FakePrinter(spool_path="/tmp/inkless-test-spool.txt")
+        worker = PrintWorker(
+            backend=backend,
+            printer=printer,
+            recorder=FakeRecorder(),
+            uploader=StubUploader(),
+            overlay_path="/tmp/inkless-test-overlay.txt",
+            retry_delays=(0, 0),
+        )
+        worker.start()
+        for item in tickets:
+            self.assertTrue(worker.submit(item))
+            worker.drain()
+        worker.stop()
+        return printer
+
+    def test_insists_when_the_start_does_not_get_through(self) -> None:
+        backend = FlakyBackend(on_start=[TimeoutError(), TimeoutError()])
+        printer = self.run_jobs(backend, ticket())
+
+        self.assertEqual(len(printer.printed), 1)
+        self.assertEqual(backend.completed, [("job-1", None)])
+
+    def test_gives_an_unstarted_job_back_instead_of_burning_it(self) -> None:
+        backend = FlakyBackend(on_start=[TimeoutError()] * 3)
+        printer = self.run_jobs(backend, ticket(), ticket())
+
+        self.assertEqual(backend.failed, [])
+        self.assertEqual(len(printer.printed), 1)
+
+    def test_does_not_print_what_the_backend_refuses(self) -> None:
+        backend = FlakyBackend(on_start=[JobRefusedError("already completed")])
+        printer = self.run_jobs(backend, ticket())
+
+        self.assertEqual(printer.printed, [])
+        self.assertEqual(backend.failed, [])
+
+    def test_never_calls_a_printed_job_failed(self) -> None:
+        backend = FlakyBackend(on_complete=[TimeoutError()] * 3)
+        printer = self.run_jobs(backend, ticket())
+
+        self.assertEqual(len(printer.printed), 1)
+        self.assertEqual(backend.failed, [])
+
+    def test_prints_again_when_the_admin_requeues_the_job(self) -> None:
+        printer = self.run_jobs(RecordingBackend(), ticket(), ticket())
+        self.assertEqual(len(printer.printed), 2)
+
+
+class StubUsb:
+    """Mimics python-escpos 3.1: a failed write poisons that instance for good."""
+
+    instances: list["StubUsb"] = []
+    failures = 0
+
+    def __init__(self, *_: object) -> None:
+        self.closed = False
+        self.written = ""
+        StubUsb.instances.append(self)
+
+    def open(self) -> None: ...
+
+    def set(self, **_: object) -> None: ...
+
+    def cut(self) -> None: ...
+
+    def text(self, value: str) -> None:
+        if StubUsb.failures:
+            StubUsb.failures -= 1
+            raise OSError("usb pipe error")
+        self.written += value
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class EscPosPrinterTest(unittest.TestCase):
+    def setUp(self) -> None:
+        StubUsb.instances = []
+        StubUsb.failures = 0
+        module = ModuleType("escpos.printer")
+        module.Usb = StubUsb
+        patcher = mock.patch.dict(
+            sys.modules, {"escpos": ModuleType("escpos"), "escpos.printer": module}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_recovers_after_a_usb_error(self) -> None:
+        printer = EscPosPrinter(1, 2)
+        StubUsb.failures = 1
+
+        with self.assertRaises(OSError):
+            printer.print_ticket(ticket("job-broken"))
+        printer.print_ticket(ticket("job-after"))
+
+        self.assertEqual(len(StubUsb.instances), 2)
+        self.assertTrue(all(device.closed for device in StubUsb.instances))
+        self.assertIn("#job-afte", StubUsb.instances[1].written)
 
 
 class ReceiptLayoutTest(unittest.TestCase):

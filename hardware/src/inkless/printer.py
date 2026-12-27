@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from pathlib import Path
 
 from .ports import PrintTicket
@@ -78,18 +79,32 @@ class EscPosPrinter:
     def __init__(self, vendor_id: int, product_id: int) -> None:
         self.vendor_id = vendor_id
         self.product_id = product_id
-        self._device = None
 
-    def _connect(self):
-        if self._device is not None:
-            return self._device
+    @contextmanager
+    def _connection(self):
+        """Opens the device for one ticket and always lets go of it.
+
+        20261227 ** RG #stale_usb_handle
+        The handle used to be kept for the life of the daemon: one USB error, or the
+        printer unplugged and plugged back, and every later job failed until a restart.
+        """
         from escpos.printer import Usb  # type: ignore[import-not-found]
 
-        self._device = Usb(self.vendor_id, self.product_id)
-        return self._device
+        device = Usb(self.vendor_id, self.product_id)
+        device.open()
+        try:
+            yield device
+        finally:
+            try:
+                device.close()
+            except Exception:  # noqa: BLE001 - must not hide how the print itself went
+                logger.warning("could not release the printer", exc_info=True)
 
     def print_ticket(self, ticket: PrintTicket) -> None:
-        device = self._connect()
+        with self._connection() as device:
+            self._write(device, ticket)
+
+    def _write(self, device, ticket: PrintTicket) -> None:
         device.set(align="center", bold=True)
         device.text(HEADER + "\n")
         device.set(align="left", bold=False)
@@ -104,9 +119,8 @@ class EscPosPrinter:
 
     def is_ready(self) -> bool:
         try:
-            self._connect()
-            return True
+            with self._connection():
+                return True
         except Exception as error:  # noqa: BLE001 - any USB failure means "not ready"
             logger.warning("printer not reachable: %s", error)
-            self._device = None
             return False

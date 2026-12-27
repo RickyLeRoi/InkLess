@@ -27,6 +27,16 @@ export async function queuePaidJob({ messages, jobs, printQueue }, job) {
   const message = await messages.findById(job.messageId);
   if (!message) throw new NotFoundError('Message', job.messageId);
 
+  await publishTicket(printQueue, job, message);
+  return { queued: true, jobId: job.id };
+}
+
+/**
+ * @param {import('../ports/PrintQueuePort.js').PrintQueuePort} printQueue
+ * @param {import('../domain/PrintJob.js').PrintJob} job
+ * @param {import('../domain/Message.js').Message} message
+ */
+export async function publishTicket(printQueue, job, message) {
   await printQueue.publish({
     jobId: job.id,
     text: message.text,
@@ -36,6 +46,4 @@ export async function queuePaidJob({ messages, jobs, printQueue }, job) {
     ),
     includesVideo: job.includesVideo
   });
-
-  return { queued: true, jobId: job.id };
 }
