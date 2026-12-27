@@ -25,8 +25,8 @@ env:
 jobs:
   build:
     # 20260920 ** RG #multi_arch_for_rpi5
-    # amd64 for the home server, arm64 because a Raspberry Pi now runs
-    # this stack too. Each leg builds natively on its own runner architecture instead
+    # amd64 for the home server, arm64 because a Raspberry Pi can run this stack too.
+    # Each leg builds natively on its own runner architecture instead
     # of cross-emulating arm64 with QEMU on an amd64 runner, which crashed npm's
     # install step under emulation ("Illegal instruction, core dumped") after
     # running for the better part of an hour. Native arm64 GitHub-hosted runners
