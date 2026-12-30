@@ -109,12 +109,15 @@ function approvalOf(orderId = 'ORDER-1') {
   return { event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: orderId } };
 }
 
-/** @param {string} value */
-function captureOf(value) {
+/**
+ * @param {string} value
+ * @param {string} [status] of the capture: the order is COMPLETED either way
+ */
+function captureOf(value, status = 'COMPLETED') {
   return {
     status: 'COMPLETED',
     purchase_units: [
-      { payments: { captures: [{ amount: { currency_code: 'EUR', value } }] } }
+      { payments: { captures: [{ status, amount: { currency_code: 'EUR', value } }] } }
     ]
   };
 }
@@ -254,7 +257,35 @@ describe('PayPalPaymentAdapter.verifyCallback', () => {
     assert.deepEqual(confirmation, { paymentRef: 'ORDER-1', amountCents: 60, paid: true });
   });
 
-  it('ignores the capture events PayPal emits after the fact', async () => {
+  for (const status of ['PENDING', 'DECLINED']) {
+    it(`does not call a ${status} capture a payment`, async () => {
+      routes.set('POST https://api-m.sandbox.paypal.com/v2/checkout/orders/ORDER-1/capture', {
+        body: captureOf('1.00', status)
+      });
+
+      const { rawBody, headers } = signedWebhook(approvalOf());
+      assert.equal((await buildAdapter().verifyCallback(rawBody, headers)).paid, false);
+    });
+  }
+
+  it('reports the payment when a pending capture settles', async () => {
+    routes.set('GET https://api-m.sandbox.paypal.com/v2/checkout/orders/ORDER-1', {
+      body: captureOf('1.00')
+    });
+
+    const { rawBody, headers } = signedWebhook({
+      event_type: 'PAYMENT.CAPTURE.COMPLETED',
+      resource: { id: 'CAPTURE-1', supplementary_data: { related_ids: { order_id: 'ORDER-1' } } }
+    });
+
+    assert.deepEqual(await buildAdapter().verifyCallback(rawBody, headers), {
+      paymentRef: 'ORDER-1',
+      amountCents: 100,
+      paid: true
+    });
+  });
+
+  it('ignores a capture event that names no order', async () => {
     const { rawBody, headers } = signedWebhook({
       event_type: 'PAYMENT.CAPTURE.COMPLETED',
       resource: { id: 'CAPTURE-1' }

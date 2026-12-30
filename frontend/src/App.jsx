@@ -41,7 +41,7 @@ export function App() {
             InkLess è una bacheca a metà fra il digitale e la carta. Scrivi un messaggio, massimo
             200 caratteri: se supera la moderazione compare qui sotto, in bacheca. Da quel momento
             chiunque può farlo uscire davvero da una stampante termica a casa mia con una piccola
-            donazione — da 50 centesimi lo stampo, da un euro ti mando anche il video della stampa.
+            donazione — da un euro lo stampo, da due euro ti mando anche il video della stampa.
           </p>
 
           <SubmitForm onSubmitted={refresh} />

@@ -40,6 +40,7 @@ beforeEach(() => {
       messages,
       jobs,
       payments,
+      moderation: new RegexModerationAdapter(),
       publicBaseUrl: 'https://inkless.test'
     }),
     confirmPayment: new ConfirmPayment({ messages, jobs, payments, printQueue }),
@@ -483,5 +484,76 @@ describe('printing again from the admin panel', () => {
   it('accepts a start the node had to repeat', async () => {
     const { job } = await paidJob();
     assert.equal((await context.track.start(job.id)).status, PrintJobStatus.PRINTING);
+  });
+});
+
+describe('a message taken off the board after the checkout', () => {
+  /** @returns {Promise<{ message: any, job: any }>} */
+  async function bookedPrint() {
+    const { message } = await context.submit.execute({ text: 'un messaggio da stampare' });
+    const { job } = await context.requestPrint.execute({ messageId: message.id, amountCents: 100 });
+    return { message, job };
+  }
+
+  /** @param {string} id */
+  async function takeDown(id) {
+    const message = await context.messages.findById(id);
+    message.reject();
+    await context.messages.save(message);
+  }
+
+  it('is not printed, and the paid job waits for the admin', async () => {
+    const { message, job } = await bookedPrint();
+    /** @type {any[]} */
+    const tickets = [];
+    context.printQueue.subscribe((/** @type {any} */ ticket) => tickets.push(ticket));
+
+    await takeDown(message.id);
+    const result = await context.confirmPayment.execute(callbackBody(job.paymentRef), {});
+
+    assert.deepEqual(result, { queued: false, jobId: job.id, reason: 'message_not_published' });
+    assert.equal(tickets.length, 0);
+    const [unfinished] = await context.retryPrint.listUnfinished();
+    assert.equal(unfinished.job.id, job.id);
+    assert.equal(unfinished.job.failureReason, 'message_not_published');
+  });
+
+  it('is refused at the printer when it was already queued', async () => {
+    const { message, job } = await bookedPrint();
+    await context.confirmPayment.execute(callbackBody(job.paymentRef), {});
+    await takeDown(message.id);
+
+    const refused = await context.track.start(job.id);
+
+    assert.equal(refused.status, PrintJobStatus.FAILED);
+    assert.equal(refused.failureReason, 'message_not_published');
+  });
+
+  it('can still be completed when it was already on paper', async () => {
+    const { message, job } = await bookedPrint();
+    await context.confirmPayment.execute(callbackBody(job.paymentRef), {});
+    await context.track.start(job.id);
+    await takeDown(message.id);
+
+    const completed = await context.track.complete(job.id);
+
+    assert.equal(completed.status, PrintJobStatus.COMPLETED);
+    assert.equal((await context.messages.findById(message.id)).printCount, 0);
+  });
+});
+
+describe('the name of who pays', () => {
+  it('is judged before the payment', async () => {
+    const { message } = await context.submit.execute({ text: 'un messaggio da stampare' });
+    await assert.rejects(
+      () =>
+        context.requestPrint.execute({
+          messageId: message.id,
+          printerInstagram: '@porcodio90',
+          amountCents: 100
+        }),
+      /scontrino/
+    );
+    assert.deepEqual(await context.jobs.findUnfinished(), []);
   });
 });

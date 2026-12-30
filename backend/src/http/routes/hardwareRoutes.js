@@ -2,6 +2,7 @@
 
 import { timingSafeEqual } from 'node:crypto';
 import { formatAttribution } from '../../domain/identity.js';
+import { PrintJobStatus } from '../../domain/PrintJob.js';
 import { socketAddress } from '../clientAddress.js';
 import { openEventStream } from '../sse.js';
 
@@ -100,10 +101,14 @@ export async function hardwareRoutes(fastify, options) {
     return reply;
   });
 
-  fastify.post('/jobs/:id/start', async (request) => {
+  fastify.post('/jobs/:id/start', async (request, reply) => {
     const { id } = /** @type {{ id: string }} */ (request.params);
     const job = await trackPrintJob.start(id);
     jobEvents.publish(job.id, job.toPublicJSON());
+    // 409 is what the daemon already treats as "drop this job".
+    if (job.status === PrintJobStatus.FAILED) {
+      return reply.status(409).send({ error: 'JOB_REFUSED', message: job.failureReason });
+    }
     return { status: job.status };
   });
 

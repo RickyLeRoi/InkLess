@@ -1,6 +1,7 @@
 // backend/src/application/TrackPrintJob.js
 
 import { NotFoundError } from '../domain/errors.js';
+import { MESSAGE_NOT_PUBLISHED } from '../domain/PrintJob.js';
 
 /**
  * Outcome reporting coming back from the hardware node.
@@ -26,10 +27,18 @@ export class TrackPrintJob {
     return job;
   }
 
-  /** @param {string} jobId */
+  /**
+   * 20261230 ** RG #removed_after_payment
+   * Last check before paper: the message can be taken down while the job waits in the
+   * queue. The caller gets the job back as failed and must not print it.
+   *
+   * @param {string} jobId
+   */
   async start(jobId) {
     const job = await this.#load(jobId);
     job.start();
+    const message = await this.messages.findById(job.messageId);
+    if (!message?.isPublished) job.fail(MESSAGE_NOT_PUBLISHED);
     await this.jobs.save(job);
     return job;
   }
@@ -45,7 +54,8 @@ export class TrackPrintJob {
 
     // The board counter only moves once paper has actually come out of the printer.
     const message = await this.messages.findById(job.messageId);
-    if (message) {
+    // Taken down while it was printing: the print happened, there is no counter to move.
+    if (message?.isPublished) {
       message.registerPrint();
       await this.messages.save(message);
     }

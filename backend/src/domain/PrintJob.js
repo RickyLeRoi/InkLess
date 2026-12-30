@@ -31,6 +31,9 @@ export const PrintJobStatus = Object.freeze({
 export const MINIMUM_PRINT_CENTS = 100;
 export const VIDEO_THRESHOLD_CENTS = 200;
 
+/** Failure reason of a paid job whose message is no longer on the board. */
+export const MESSAGE_NOT_PUBLISHED = 'message_not_published';
+
 /** @type {Readonly<Record<string, PrintJobStatusValue[]>>} */
 const ALLOWED_TRANSITIONS = Object.freeze({
   awaiting_payment: [PrintJobStatus.QUEUED, PrintJobStatus.FAILED],

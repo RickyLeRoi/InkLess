@@ -121,16 +121,18 @@ export class PayPalPaymentAdapter {
     const event = JSON.parse(rawBody.toString('utf8'));
     const resource = event?.resource ?? {};
 
-    /**
-     * Only the buyer's approval is acted on. The capture events PayPal emits afterwards
-     * describe work this adapter already did, and replaying them must not look like a
-     * second payment.
-     */
-    if (event.event_type !== 'CHECKOUT.ORDER.APPROVED') {
-      return { paymentRef: resource.id ?? '', amountCents: 0, paid: false };
+    if (event.event_type === 'CHECKOUT.ORDER.APPROVED') return this.#capture(resource.id);
+
+    // 20261230 ** RG #pending_capture_settles_later
+    // A capture can stay pending for days (a review, an eCheck): this is the event that
+    // says the money arrived. For an ordinary payment it repeats what the approval already
+    // reported, and ConfirmPayment answers already_processed.
+    const orderId = resource.supplementary_data?.related_ids?.order_id;
+    if (event.event_type === 'PAYMENT.CAPTURE.COMPLETED' && orderId) {
+      return this.#readOrder(orderId);
     }
 
-    return this.#capture(resource.id);
+    return { paymentRef: resource.id ?? '', amountCents: 0, paid: false };
   }
 
   /**
@@ -149,13 +151,7 @@ export class PayPalPaymentAdapter {
 
     const captured = await this.#call('POST', `/v2/checkout/orders/${orderId}/capture`, {}, [422]);
 
-    if (captured.status === 'COMPLETED') {
-      return {
-        paymentRef: orderId,
-        amountCents: capturedCents(captured),
-        paid: true
-      };
-    }
+    if (captured.status === 'COMPLETED') return confirmationOf(orderId, captured);
 
     const alreadyDone = (captured.details ?? []).some(
       (/** @type {any} */ detail) => detail.issue === 'ORDER_ALREADY_CAPTURED'
@@ -164,12 +160,16 @@ export class PayPalPaymentAdapter {
       throw new Error(`PayPal refused to capture order ${orderId}: ${JSON.stringify(captured)}`);
     }
 
-    const order = await this.#call('GET', `/v2/checkout/orders/${orderId}`);
-    return {
-      paymentRef: orderId,
-      amountCents: capturedCents(order),
-      paid: order.status === 'COMPLETED'
-    };
+    return this.#readOrder(orderId);
+  }
+
+  /**
+   * @param {string} orderId
+   * @returns {Promise<import('../../ports/PaymentPort.js').PaymentConfirmation>}
+   */
+  async #readOrder(orderId) {
+    const order = await this.#call('GET', `/v2/checkout/orders/${encodeURIComponent(orderId)}`);
+    return confirmationOf(orderId, order);
   }
 
   /**
@@ -342,11 +342,33 @@ function centsFromAmount(value) {
 }
 
 /**
+ * 20261230 ** RG #order_completed_is_not_money
+ * The order turns COMPLETED as soon as the capture is attempted, while the capture itself
+ * may still be PENDING or DECLINED. Only the capture says whether the money moved.
+ *
+ * @param {string} orderId
+ * @param {any} order
+ * @returns {import('../../ports/PaymentPort.js').PaymentConfirmation}
+ */
+function confirmationOf(orderId, order) {
+  return {
+    paymentRef: orderId,
+    amountCents: capturedCents(order),
+    paid: order.status === 'COMPLETED' && captureOf(order)?.status === 'COMPLETED'
+  };
+}
+
+/** @param {any} order */
+function captureOf(order) {
+  return order.purchase_units?.[0]?.payments?.captures?.[0];
+}
+
+/**
  * @param {any} order
  */
 function capturedCents(order) {
   const unit = (order.purchase_units ?? [])[0] ?? {};
-  const capture = (unit.payments?.captures ?? [])[0];
+  const capture = captureOf(order);
   const amount = capture?.amount ?? unit.amount;
   if (!amount) throw new ValidationError('PayPal order carried no amount');
   if (amount.currency_code !== CURRENCY) {

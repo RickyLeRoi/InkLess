@@ -13,6 +13,7 @@ const REASON_LABELS = {
   contact_details: 'contatti',
   phone_number: 'telefono',
   street_address: 'indirizzo',
+  foreign_script: 'lettere non latine',
   character_flood: 'caratteri ripetuti',
   shouting: 'urlato',
   handle_hate_speech: 'username: odio',
@@ -73,6 +74,11 @@ function CensorableText({ text, words, censored, onToggle }) {
   pieces.push(<span key="tail">{text.slice(cursor)}</span>);
   return <p className="censorable">{pieces}</p>;
 }
+
+/** @type {Record<string, string>} */
+const FAILURE_COPY = {
+  message_not_published: 'messaggio non più in bacheca (rimborsa, oppure ripubblicalo e ristampa)'
+};
 
 export function AdminPage() {
   const [authed, setAuthed] = useState(isAdmin);
@@ -310,7 +316,7 @@ export function AdminPage() {
               <span className="muted">
                 {new Date(job.createdAt).toLocaleString('it-IT')} -{' '}
                 {(job.amountCents / 100).toFixed(2)} € -{' '}
-                {job.status === 'printing' ? 'in stampa' : `fallita: ${job.failureReason ?? 'motivo ignoto'}`}
+                {job.status === 'printing' ? 'in stampa' : `fallita: ${FAILURE_COPY[job.failureReason] ?? job.failureReason ?? 'motivo ignoto'}`}
                 {job.text ? ` - "${job.text}"` : ''}
               </span>
               <button className="ghost" onClick={() => retryJob(job)}>

@@ -3,6 +3,7 @@
 import { NotFoundError, ValidationError } from '../domain/errors.js';
 import { formatAttribution } from '../domain/identity.js';
 import { PrintJob } from '../domain/PrintJob.js';
+import { ModerationVerdict } from '../ports/ModerationPort.js';
 
 /**
  * Turns "print this message" into a queued job plus a checkout to pay for it.
@@ -13,12 +14,14 @@ export class RequestPrint {
    * @param {import('../ports/MessageRepository.js').MessageRepository} deps.messages
    * @param {import('../ports/PrintJobRepository.js').PrintJobRepository} deps.jobs
    * @param {import('../ports/PaymentPort.js').PaymentPort} deps.payments
+   * @param {import('../ports/ModerationPort.js').ModerationPort} deps.moderation
    * @param {string} deps.publicBaseUrl
    */
-  constructor({ messages, jobs, payments, publicBaseUrl }) {
+  constructor({ messages, jobs, payments, moderation, publicBaseUrl }) {
     this.messages = messages;
     this.jobs = jobs;
     this.payments = payments;
+    this.moderation = moderation;
     this.publicBaseUrl = publicBaseUrl;
   }
 
@@ -43,6 +46,18 @@ export class RequestPrint {
       printerInstagram: input.printerInstagram,
       amountCents: input.amountCents
     });
+
+    // 20261230 ++ RG #printer_handle_is_content_too
+    // It is printed on the receipt next to the author, and nobody reviews it by hand:
+    // refused before the payment rather than queued. The field is optional.
+    if (job.printerInstagram) {
+      const { verdict } = await this.moderation.evaluateHandle(job.printerInstagram);
+      if (verdict !== ModerationVerdict.AUTO_APPROVE) {
+        throw new ValidationError(
+          'Questo nome Instagram non può finire sullo scontrino: cambialo o lascia il campo vuoto'
+        );
+      }
+    }
 
     const printer = job.printerInstagram ? `@${job.printerInstagram}` : null;
     const checkout = await this.payments.createCheckout({

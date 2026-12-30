@@ -55,7 +55,7 @@ export class ConfirmPayment {
       { messages: this.messages, jobs: this.jobs, printQueue: this.printQueue },
       job
     );
-    if (result.queued && confirmation.receiptId) {
+    if (result.reason !== 'already_processed' && confirmation.receiptId) {
       await this.payments.settleReceipt?.(confirmation.receiptId, job.id);
     }
     return result;

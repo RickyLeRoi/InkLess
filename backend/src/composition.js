@@ -104,6 +104,7 @@ export function composeApp(config, overrides = {}) {
       messages,
       jobs,
       payments,
+      moderation,
       publicBaseUrl: config.publicBaseUrl
     }),
     confirmPaymentByProvider,

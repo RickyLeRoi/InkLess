@@ -51,7 +51,7 @@ export async function paymentRoutes(fastify, options) {
        * somebody who has just paid. Publishing here rather than inside ConfirmPayment
        * keeps the event bus a transport concern, exactly like the hardware callbacks do.
        */
-      if (result.queued && result.jobId) {
+      if (result.jobId && result.reason !== 'already_processed') {
         const job = await trackPrintJob.status(result.jobId);
         jobEvents.publish(job.id, job.toPublicJSON());
       }
