@@ -258,7 +258,8 @@ export class Message {
       id: this.id,
       text: this.text,
       author: this.author,
-      authorInstagram: this.authorInstagram,
+      // The page links this one to the profile, so a censored handle must not travel.
+      authorInstagram: this.handleCensored ? null : this.authorInstagram,
       printCount: this.printCount,
       createdAt: this.createdAt.toISOString()
     };

@@ -112,6 +112,29 @@ describe('GET /api/messages', () => {
     });
     assert.equal(response.json().items[0].excerpt, 'uno due tre quattro...');
   });
+
+  it('returns no words of a message that left the board', async () => {
+    const created = (await submit()).json();
+    await app.moderateMessage.takeDown(created.id);
+    const response = await server.inject({
+      method: 'GET',
+      url: `/api/messages/status?ids=${created.id}`
+    });
+    assert.equal(response.json().items[0].status, 'rejected');
+    assert.equal(response.json().items[0].excerpt, null);
+  });
+
+  it('never gives away a censored handle, search included', async () => {
+    const created = (await submit({ text: 'un messaggio innocuo', authorInstagram: '@nomevero' })).json();
+    await app.moderateMessage.censor(created.id, { censorHandle: true });
+
+    const board = await server.inject({ method: 'GET', url: '/api/messages' });
+    assert.equal(board.json().total, 1);
+    assert.doesNotMatch(board.body, /nomevero/);
+
+    const search = await server.inject({ method: 'GET', url: '/api/messages?search=nomevero' });
+    assert.equal(search.json().total, 0);
+  });
 });
 
 describe('POST /api/messages/:id/appeal', () => {

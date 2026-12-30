@@ -359,3 +359,50 @@ describe('RegexModerationAdapter bounds its own input', () => {
     assert.deepEqual(result.reasons, ['handle_oversized']);
   });
 });
+
+describe('disguises nobody can see through at a glance', () => {
+  const ZERO_WIDTH = '\u200b';
+  /** @param {string} word @param {string} junk */
+  const spaced = (word, junk) => [...word].join(junk);
+
+  /** @type {Array<[string, string]>} */
+  const disguises = [
+    ['zero-width spaces', spaced('frocio', ZERO_WIDTH.repeat(3))],
+    ['invisible Hangul fillers', spaced('frocio', '\u3164')],
+    ['blank Braille cells', spaced('frocio', '\u2800'.repeat(3))],
+    ['a long run of dots', spaced('frocio', '....')],
+    ['small capitals', 'ꜰʀᴏᴄɪᴏ'],
+    ['Armenian letters', 'frօciօ'],
+    ['a dotless i', 'frocıo'],
+    ['flag letters', '\u{1F1EB}\u{1F1F7}\u{1F1F4}\u{1F1E8}\u{1F1EE}\u{1F1F4}'],
+    ['circled letters', '\u{1F155}\u{1F161}\u{1F15E}\u{1F152}\u{1F158}\u{1F15E}'],
+    ['a flag stuck to the word', 'frocio\u{1F1EE}\u{1F1F9}']
+  ];
+  for (const [name, text] of disguises) {
+    it(`rejects a slur written with ${name}`, async () => {
+      assert.equal((await new RegexModerationAdapter().evaluate(text)).verdict, 'reject');
+    });
+  }
+
+  it('sees a link broken by invisible characters', async () => {
+    const result = await new RegexModerationAdapter().evaluate(`www${ZERO_WIDTH}.sito${ZERO_WIDTH}.xyz`);
+    assert.deepEqual(result.reasons, ['link_spam']);
+  });
+
+  it('sends other alphabets to a person', async () => {
+    const result = await new RegexModerationAdapter().evaluate('привет мир');
+    assert.equal(result.verdict, 'needs_review');
+    assert.ok(result.reasons.includes('foreign_script'));
+  });
+
+  it('leaves ordinary messages alone', async () => {
+    for (const text of [
+      'Perché no? Città, caffè, più tè: è già così!',
+      'Forza Italia\u{1F1EE}\u{1F1F9} e viva la mamma ❤️',
+      'Una famiglia \u{1F468}\u200D\u{1F469}\u200D\u{1F467} felice... davvero...',
+      '5 µm, 1ª volta, señor Øystein e straße'
+    ]) {
+      assert.equal((await new RegexModerationAdapter().evaluate(text)).verdict, 'auto_approve', text);
+    }
+  });
+});

@@ -8,6 +8,9 @@ export const INSTAGRAM_HANDLE_MAX_LENGTH = 30;
 const TAG_LIKE = /<[^>]*>/g;
 const HORIZONTAL_WHITESPACE_RUN = /[^\S\n]{2,}/g;
 const NEWLINE_RUN = /\n{3,}/g;
+/** Reverses the order letters are drawn in, so "ozzac" can be read as something else. */
+const BIDI_CONTROL = /[\u202A-\u202E\u2066-\u2069]/g;
+const DRAWN_AS_NOTHING = /[\p{Default_Ignorable_Code_Point}\u2800\s]/gu;
 const INSTAGRAM_HANDLE = /^[A-Za-z0-9._]+$/;
 
 const DELETE_CODE_POINT = 0x7f;
@@ -55,11 +58,12 @@ export function normalizeMessageText(raw) {
   }
 
   const cleaned = stripControlCharacters(raw.replace(TAG_LIKE, ''))
+    .replace(BIDI_CONTROL, '')
     .replace(HORIZONTAL_WHITESPACE_RUN, ' ')
     .replace(NEWLINE_RUN, '\n\n')
     .trim();
 
-  if (cleaned.length === 0) {
+  if (cleaned.replace(DRAWN_AS_NOTHING, '').length === 0) {
     throw new ValidationError('Message text cannot be empty');
   }
   if (cleaned.length > MESSAGE_MAX_LENGTH) {

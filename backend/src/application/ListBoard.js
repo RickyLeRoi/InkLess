@@ -59,9 +59,12 @@ export class ListBoard {
    *
    * 20260902 ** RG #status_needs_an_excerpt
    * The status alone made a list of ten submissions unreadable: every row said
-   * "in attesa di moderazione" and nothing else. The excerpt is the author's own
-   * text coming back to a browser that already holds the id, so it publishes
-   * nothing the caller did not write.
+   * "in attesa di moderazione" and nothing else.
+   *
+   * 20261230 ** RG #removed_means_removed
+   * Only for messages on the board, though. The id is public while a message is there, so
+   * after a takedown anyone who kept it could still read these words. The author's browser
+   * keeps its own copy for the rest (see frontend/src/storage.js).
    *
    * @param {string[]} ids
    */
@@ -72,7 +75,7 @@ export class ListBoard {
       .map((message) => ({
         id: message.id,
         status: message.status,
-        excerpt: excerptOf(message.text),
+        excerpt: message.isPublished ? excerptOf(message.text) : null,
         appealed: message.appealRequested
       }));
   }

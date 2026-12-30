@@ -80,3 +80,20 @@ describe('normalizeInstagramHandle', () => {
     assert.throws(() => normalizeInstagramHandle('a'.repeat(31)), /exceeds 30/);
   });
 });
+
+describe('text that is not what it looks like', () => {
+  it('refuses a message made of characters drawn as nothing', () => {
+    for (const blank of ['\u200b\u200b', '\u3164', '\u2800 \u2800']) {
+      assert.throws(() => normalizeMessageText(blank), /empty/);
+    }
+  });
+
+  it('drops the controls that reverse the reading order', () => {
+    assert.equal(normalizeMessageText('\u202Eozzac\u202C'), 'ozzac');
+  });
+
+  it('keeps the joiners an emoji is made of', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    assert.equal(normalizeMessageText(family), family);
+  });
+});

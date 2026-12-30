@@ -22,12 +22,44 @@ export function readMyMessageIds() {
   }
 }
 
-/** @param {string} id */
-export function rememberMessageId(id) {
+const EXCERPTS_KEY = 'inkless.myExcerpts';
+const EXCERPT_WORDS = 4;
+
+/**
+ * First words of what this browser submitted, by message id. The server returns them only
+ * while a message is on the board: for a pending or rejected one, this copy is all there is.
+ *
+ * @returns {Record<string, string>}
+ */
+export function readMyExcerpts() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(EXCERPTS_KEY) ?? '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** @param {string} text */
+function excerptOf(text) {
+  const words = text.trim().split(/\s+/);
+  const head = words.slice(0, EXCERPT_WORDS).join(' ');
+  return words.length > EXCERPT_WORDS ? `${head}...` : head;
+}
+
+/**
+ * @param {string} id
+ * @param {string} text
+ */
+export function rememberMessage(id, text) {
   try {
     const existing = readMyMessageIds().filter((known) => known !== id);
     const updated = [id, ...existing].slice(0, MAX_TRACKED);
     window.localStorage.setItem(KEY, JSON.stringify(updated));
+
+    const excerpts = { ...readMyExcerpts(), [id]: excerptOf(text) };
+    const kept = Object.entries(excerpts).filter(([known]) => updated.includes(known));
+    window.localStorage.setItem(EXCERPTS_KEY, JSON.stringify(Object.fromEntries(kept)));
   } catch {
     // A viewer who blocks storage simply loses the follow-up view; nothing else breaks.
   }
@@ -36,6 +68,7 @@ export function rememberMessageId(id) {
 export function forgetAll() {
   try {
     window.localStorage.removeItem(KEY);
+    window.localStorage.removeItem(EXCERPTS_KEY);
   } catch {
     // Nothing to do: there was nothing readable to begin with.
   }

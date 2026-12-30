@@ -101,7 +101,7 @@ export class SqliteMessageRepository {
     // LIKE is deliberate: the board holds a few thousand 200-char rows at most, and
     // FTS5 would buy nothing while adding a second table to keep in sync.
     const where = search
-      ? `status = 'approved' AND (text LIKE :pattern ESCAPE '\\' OR author_instagram LIKE :pattern ESCAPE '\\')`
+      ? `status = 'approved' AND (text LIKE :pattern ESCAPE '\\' OR (handle_censored = 0 AND author_instagram LIKE :pattern ESCAPE '\\'))`
       : `status = 'approved'`;
     /** @type {Record<string, string | number>} */
     const params = {};

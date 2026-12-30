@@ -42,8 +42,33 @@ const HOMOGLYPH_MAP = Object.freeze({
   с: 'c', т: 't', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd',
   // Greek
   α: 'a', β: 'b', ε: 'e', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p',
-  τ: 't', υ: 'u', χ: 'x', γ: 'y'
+  τ: 't', υ: 'u', χ: 'x', γ: 'y',
+  // 20261230 ++ RG #homoglyph_folding
+  // Armenian
+  օ: 'o', ս: 'u', հ: 'h', ո: 'n',
+  // Latin small capitals and other letters NFKD does not decompose
+  ᴀ: 'a', ʙ: 'b', ᴄ: 'c', ᴅ: 'd', ᴇ: 'e', ꜰ: 'f', ɢ: 'g', ʜ: 'h', ɪ: 'i', ᴊ: 'j',
+  ᴋ: 'k', ʟ: 'l', ᴍ: 'm', ɴ: 'n', ᴏ: 'o', ᴘ: 'p', ʀ: 'r', ꜱ: 's', ᴛ: 't', ᴜ: 'u',
+  ᴠ: 'v', ᴡ: 'w', ʏ: 'y', ᴢ: 'z', ı: 'i', ɑ: 'a', ɐ: 'a', ə: 'e', ǝ: 'e', ɡ: 'g',
+  ø: 'o', đ: 'd', ł: 'l', ħ: 'h', ŧ: 't', ƶ: 'z'
 });
+
+/**
+ * 20261230 ++ RG #emoji_letters
+ * First code point of each block of emoji that draw the letters A-Z: flags are made of the
+ * first one, the others are white letters on a circle or a square.
+ */
+const EMOJI_ALPHABETS = Object.freeze([0x1f1e6, 0x1f150, 0x1f170]);
+const EMOJI_LETTER = /[\u{1F1E6}-\u{1F1FF}\u{1F150}-\u{1F169}\u{1F170}-\u{1F189}]/gu;
+
+/** Drawn as nothing: zero-width characters, fillers, and the blank Braille cell. */
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
+
+/** The same junk repeated between two letters, which SEPARATOR would stop following. */
+const REPEATED_SEPARATOR = /([^\p{L}\p{N}])\1+/gu;
+
+/** The board is in Italian: a letter of another alphabet is a disguise or needs a reader. */
+const FOREIGN_LETTER = /(?=\p{L})[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/gu;
 
 const URL_LIKE = /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|net|org|it|io|xyz|ru|top|link)\b)/gi;
 const EMAIL_LIKE = /\b[\w.+-]+@[\w-]+\.[a-z]{2,}\b/gi;
@@ -89,6 +114,7 @@ function fold(text) {
   // NFKD rather than NFD: it also folds compatibility forms, so fullwidth "ｃａｚｚｏ"
   // and ligatures collapse onto plain ASCII before anything else runs.
   const stripped = text
+    .replace(INVISIBLE, '')
     .normalize('NFKD')
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase();
@@ -97,7 +123,37 @@ function fold(text) {
   for (const char of stripped) {
     output += LEET_MAP[char] ?? HOMOGLYPH_MAP[char] ?? char;
   }
-  return output;
+  return output.replace(REPEATED_SEPARATOR, '$1');
+}
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function spellEmojiLetters(text) {
+  return text.replace(EMOJI_LETTER, (char) => {
+    const code = /** @type {number} */ (char.codePointAt(0));
+    const start = /** @type {number} */ (
+      EMOJI_ALPHABETS.find((first) => code >= first && code < first + 26)
+    );
+    return String.fromCharCode(97 + code - start);
+  });
+}
+
+/**
+ * Every spelling of the text the matchers have to look at. Emoji letters are read as
+ * letters in a view of their own: doing it in the main one would glue a flag to the word
+ * before it, and hide that word.
+ *
+ * @param {string} text
+ * @returns {{ folded: string, squeezed: string }[]}
+ */
+function viewsOf(text) {
+  const spellings = new Set([text, spellEmojiLetters(text)]);
+  return [...spellings].map((spelling) => {
+    const folded = fold(spelling);
+    return { folded, squeezed: squeezeRuns(folded) };
+  });
 }
 
 /**
@@ -390,14 +446,16 @@ export class RegexModerationAdapter {
       return { verdict: ModerationVerdict.NEEDS_REVIEW, reasons: ['oversized'], matches: [] };
     }
 
-    const folded = fold(text);
-    const squeezed = squeezeRuns(folded);
+    const views = viewsOf(text);
+    // The patterns below read the text as it is written, minus what nobody can see.
+    const visible = text.replace(INVISIBLE, '').normalize('NFKC');
 
     /** @param {{ plain: Lexicon, squeezed: Lexicon }} pair */
-    const wordHits = (pair) => [
-      ...lexiconHits(pair.plain, folded),
-      ...lexiconHits(pair.squeezed, squeezed)
-    ];
+    const wordHits = (pair) =>
+      views.flatMap(({ folded, squeezed }) => [
+        ...lexiconHits(pair.plain, folded),
+        ...lexiconHits(pair.squeezed, squeezed)
+      ]);
 
     const hate = wordHits(this.matchers.hate);
     if (hate.length > 0) {
@@ -406,7 +464,9 @@ export class RegexModerationAdapter {
 
     // No dictionary entry behind these — the offending pair is the two halves the
     // author put next to each other, folded back to their plain spelling.
-    const blasphemy = phraseHitsOrSqueezed(this.blasphemy, folded, this.blasphemySqueezed, squeezed);
+    const blasphemy = views.flatMap(({ folded, squeezed }) =>
+      phraseHitsOrSqueezed(this.blasphemy, folded, this.blasphemySqueezed, squeezed)
+    );
     if (blasphemy.length > 0) {
       return {
         verdict: ModerationVerdict.REJECT,
@@ -427,7 +487,7 @@ export class RegexModerationAdapter {
     // 20260830 ** RG #email_misread_as_link
     // The domain half of an address matches URL_LIKE, so emails are masked out first:
     // leaving a contact detail for a human to judge beats auto-rejecting it as spam.
-    const withoutEmails = text.replace(EMAIL_LIKE, ' ');
+    const withoutEmails = visible.replace(EMAIL_LIKE, ' ');
     /** @type {string[]} */
     const doubts = [];
     /** @type {string[]} */
@@ -445,7 +505,9 @@ export class RegexModerationAdapter {
 
     suspect(wordHits(this.matchers.suspicious), 'ambiguous_language');
     suspect(
-      this.suspiciousPairs.flatMap((matcher) => phraseHits(matcher, folded)),
+      this.suspiciousPairs.flatMap((matcher) =>
+        views.flatMap(({ folded }) => phraseHits(matcher, folded))
+      ),
       'ambiguous_language'
     );
     // 20260903 ** RG #link_is_not_spam_by_itself
@@ -453,11 +515,13 @@ export class RegexModerationAdapter {
     // and the link in the body is what somebody writes when they have not found the
     // field for it. The spammer still gets stopped, by a person.
     suspect(phraseHits(URL_LIKE, withoutEmails), 'link_spam');
-    suspect(phraseHits(EMAIL_LIKE, text), 'contact_details');
-    suspect(phraseHits(PHONE_LIKE, text), 'phone_number');
-    suspect(phraseHits(ADDRESS_LIKE, text), 'street_address');
-    suspect(phraseHits(CHAR_FLOOD, text), 'character_flood');
-    if (isShouting(text)) doubts.push('shouting');
+    suspect(phraseHits(EMAIL_LIKE, visible), 'contact_details');
+    suspect(phraseHits(PHONE_LIKE, visible), 'phone_number');
+    suspect(phraseHits(ADDRESS_LIKE, visible), 'street_address');
+    suspect(phraseHits(CHAR_FLOOD, visible), 'character_flood');
+    if (isShouting(visible)) doubts.push('shouting');
+    // On the original spelling: NFKC turns the micro sign into a Greek letter.
+    if (text.replace(INVISIBLE, '').search(FOREIGN_LETTER) >= 0) doubts.push('foreign_script');
 
     if (doubts.length > 0) {
       // The words and the ordered pairs answer to the same reason, so a message

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { submitMessage } from '../api.js';
-import { rememberMessageId } from '../storage.js';
+import { rememberMessage } from '../storage.js';
 
 const MAX_LENGTH = 200;
 
@@ -57,7 +57,7 @@ export function SubmitForm({ onSubmitted }) {
 
     try {
       const result = await submitMessage({ text, authorInstagram: handle });
-      rememberMessageId(result.id);
+      rememberMessage(result.id, text);
       setOutcome(result);
       setText('');
       onSubmitted();

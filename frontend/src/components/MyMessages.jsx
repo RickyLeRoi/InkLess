@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { fetchStatuses, requestAppeal } from '../api.js';
-import { forgetAll, readMyMessageIds } from '../storage.js';
+import { forgetAll, readMyExcerpts, readMyMessageIds } from '../storage.js';
 
 const STATUS_COPY = {
   pending: 'In moderazione',
@@ -76,6 +76,7 @@ export function MyMessages({ reloadToken = 0 }) {
   if (!checked || items.length === 0) return null;
 
   const current = items[Math.min(index, items.length - 1)];
+  const excerpt = current.excerpt ?? readMyExcerpts()[current.id] ?? 'Un tuo messaggio';
   const label = STATUS_COPY[current.status] ?? current.status;
 
   const entry = (
@@ -83,7 +84,7 @@ export function MyMessages({ reloadToken = 0 }) {
       <span className="status-pill" data-status={current.status}>
         {label}
       </span>
-      <span className="mine__excerpt">{current.excerpt}</span>
+      <span className="mine__excerpt">{excerpt}</span>
       {current.status === 'approved' ? <span className="mine__go">vedi in bacheca →</span> : null}
     </>
   );
