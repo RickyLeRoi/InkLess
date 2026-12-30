@@ -22,7 +22,24 @@ env:
   IMAGE: ghcr.io/rickyleroi/inkless-backend
 
 jobs:
+  # 20261230 ++ RG #tests_before_latest
+  # The servers pull :latest: an image whose tests fail must not get that tag.
+  test:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm-slim
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: npm ci
+        working-directory: backend
+      - run: npm run typecheck
+        working-directory: backend
+      - run: npm test
+        working-directory: backend
+
   build:
+    needs: test
     # 20260920 ** RG #multi_arch_for_rpi5
     # amd64 for the home server, arm64 because a Raspberry Pi can run this stack too.
     # Each leg builds natively on its own runner architecture instead

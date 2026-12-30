@@ -26,7 +26,20 @@ env:
   IMAGE: ghcr.io/rickyleroi/inkless-hardware
 
 jobs:
+  # 20261230 ++ RG #tests_before_latest
+  # The servers pull :latest: an image whose tests fail must not get that tag.
+  test:
+    runs-on: ubuntu-latest
+    container: python:3.11-slim
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: python -m unittest discover -s tests
+        working-directory: hardware
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       # Pinned to commit SHA, not a tag: tags on third-party actions can move (see the
