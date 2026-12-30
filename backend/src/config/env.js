@@ -45,7 +45,10 @@ function list(name, fallback) {
  * @returns {any}
  */
 export function loadConfig() {
-  const isProduction = process.env.NODE_ENV === 'production';
+  // 20261230 ** RG #production_unless_told_otherwise
+  // A missing NODE_ENV used to mean development: known credentials and a payment provider
+  // that always says yes. dev.env is what npm run dev and npm test load to opt out.
+  const isProduction = !['development', 'test'].includes(process.env.NODE_ENV ?? '');
 
   return {
     isProduction,
@@ -56,7 +59,7 @@ export function loadConfig() {
     // 20260831 ** RG #cors_required_in_production
     // admin.user/admin.password/hardwareToken already fail loud when missing in production;
     // this fell back to '*' silently instead, which defeats the point of having it at all.
-    corsOrigin: isProduction ? required('CORS_ORIGIN') : (process.env.CORS_ORIGIN ?? '*'),
+    corsOrigin: required('CORS_ORIGIN', isProduction ? undefined : '*'),
 
     // 20260831 ** RG #forgeable_client_ip
     // Which hops may be believed when they say who the caller is. Was 'trust everyone',
@@ -66,16 +69,12 @@ export function loadConfig() {
     trustedProxies: list('TRUSTED_PROXIES', ['loopback', 'uniquelocal']),
 
     admin: {
-      user: isProduction ? required('ADMIN_USER') : (process.env.ADMIN_USER ?? 'admin'),
-      password: isProduction
-        ? required('ADMIN_PASSWORD')
-        : (process.env.ADMIN_PASSWORD ?? 'inkless-dev')
+      user: required('ADMIN_USER', isProduction ? undefined : 'admin'),
+      password: required('ADMIN_PASSWORD', isProduction ? undefined : 'inkless-dev')
     },
 
     // Shared secret for the RPi node. It never crosses the tunnel, only the LAN.
-    hardwareToken: isProduction
-      ? required('HARDWARE_TOKEN')
-      : (process.env.HARDWARE_TOKEN ?? 'inkless-dev-hardware'),
+    hardwareToken: required('HARDWARE_TOKEN', isProduction ? undefined : 'inkless-dev-hardware'),
 
     // 20260831 ++ RG #hardware_channel_is_not_for_everyone
     // Addresses allowed to reach /internal at all, on top of the token. The home LAN is

@@ -16,7 +16,33 @@
  * bytes actually came in on is trustworthy.
  */
 
+import { isIPv6 } from 'node:net';
+
 const CLOUDFLARE_CLIENT_IP = 'cf-connecting-ip';
+const GROUPS_IN_A_64 = 4;
+
+/**
+ * 20261230 ++ RG #ipv6_budget_per_network
+ * A home connection is handed a whole /64: keyed on the full address, one visitor has more
+ * identities than any limit can count.
+ *
+ * @param {string} address
+ * @returns {string}
+ */
+export function networkOf(address) {
+  const bare = address.split('%')[0];
+  if (!isIPv6(bare)) return address;
+  if (bare.toLowerCase().startsWith('::ffff:') && bare.includes('.')) return bare.slice(7);
+
+  // URL is the one parser in the standard library that returns the canonical spelling.
+  const canonical = new URL(`http://[${bare}]/`).hostname.slice(1, -1);
+  const [head, tail] = canonical.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const zeros = tail === undefined ? 0 : 8 - left.length - right.length;
+  const groups = [...left, ...Array(zeros).fill('0'), ...right];
+  return `${groups.slice(0, GROUPS_IN_A_64).join(':')}::/64`;
+}
 
 /**
  * Rate-limit key for the public API.
@@ -36,8 +62,8 @@ const CLOUDFLARE_CLIENT_IP = 'cf-connecting-ip';
  */
 export function publicClientKey(request) {
   const header = request.headers[CLOUDFLARE_CLIENT_IP];
-  if (typeof header === 'string' && header !== '') return header;
-  return socketAddress(request);
+  if (typeof header === 'string' && header !== '') return networkOf(header);
+  return networkOf(socketAddress(request));
 }
 
 /**

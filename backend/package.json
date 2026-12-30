@@ -7,12 +7,12 @@
     "node": ">=22.5"
   },
   "scripts": {
-    "dev": "node --watch src/index.js",
+    "dev": "node --env-file=dev.env --watch src/index.js",
     "start": "node src/index.js",
-    "test": "node --test \"test/**/*.test.js\"",
-    "test:one": "node --test",
+    "test": "node --env-file=dev.env --test \"test/**/*.test.js\"",
+    "test:one": "node --env-file=dev.env --test",
     "typecheck": "tsc --noEmit",
-    "eval": "node eval/run.js"
+    "eval": "node --env-file=dev.env eval/run.js"
   },
   "dependencies": {
     "@fastify/cors": "^11.3.0",

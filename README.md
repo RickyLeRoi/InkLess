@@ -3,8 +3,8 @@
 **Una bacheca digitale che stampa davvero.**
 
 Lasci un messaggio da 200 caratteri. Se passa la moderazione finisce su una bacheca pubblica
-disegnata come uno scontrino. Da lì chiunque, con una donazione da mezzo euro, può farlo uscire
-fisicamente da una stampante termica — e con un euro si porta a casa anche il video della stampa.
+disegnata come uno scontrino. Da lì chiunque, con una donazione da un euro, può farlo uscire
+fisicamente da una stampante termica — e con due euro si porta a casa anche il video della stampa.
 
 Niente account, niente login, niente OAuth. Solo un messaggio e della carta.
 
@@ -87,10 +87,14 @@ PYTHONPATH=src PRINTER_KIND=fake python3 -m inkless
 Il demone parte con stampante, webcam e storage **finti**: il flusso completo è percorribile
 a hardware spento, dal messaggio alla carta. Gli adapter reali si attivano da configurazione.
 
+`npm run dev` e `npm test` caricano `backend/dev.env`, che imposta `NODE_ENV=development`. Senza
+`NODE_ENV` il backend si considera in produzione e pretende credenziali vere.
+
 ### Test
 
 ```bash
 cd backend   && npm test && npm run typecheck
+cd frontend  && npm test
 cd hardware  && python3 -m unittest discover -s tests
 cd e2e       && npm test    # avvia backend e demone davvero, e segue il flusso fino alla carta
 ```

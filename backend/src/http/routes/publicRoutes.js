@@ -2,7 +2,13 @@
 
 import { MESSAGE_MAX_LENGTH } from '../../domain/text.js';
 import { MINIMUM_PRINT_CENTS } from '../../domain/PrintJob.js';
+import { publicClientKey } from '../clientAddress.js';
 import { openEventStream } from '../sse.js';
+
+// 20261230 ++ RG #sse_connection_cap
+// The rate limit counts requests, and a stream is one request that stays open for an hour.
+const MAX_STREAMS_PER_CLIENT = 10;
+const MAX_STREAMS = 300;
 
 const submitSchema = {
   body: {
@@ -47,6 +53,10 @@ const printSchema = {
 export async function publicRoutes(fastify, options) {
   const { config, submitMessage, listBoard, moderateMessage, requestPrint, trackPrintJob, jobEvents } =
     options;
+
+  /** @type {Map<string, number>} */
+  const streamsByClient = new Map();
+  let openStreams = 0;
 
   fastify.post(
     '/messages',
@@ -158,6 +168,25 @@ export async function publicRoutes(fastify, options) {
   fastify.get('/jobs/:id/stream', async (request, reply) => {
     const { id } = /** @type {{ id: string }} */ (request.params);
     const job = await trackPrintJob.status(id);
+
+    const client = publicClientKey(request);
+    const clientStreams = streamsByClient.get(client) ?? 0;
+    if (clientStreams >= MAX_STREAMS_PER_CLIENT || openStreams >= MAX_STREAMS) {
+      return reply
+        .status(429)
+        .send({ error: 'TOO_MANY_STREAMS', message: 'Troppe pagine aperte: chiudine qualcuna' });
+    }
+    // Gone while the job was being read: its close event has already fired.
+    if (reply.raw.destroyed) return reply;
+
+    streamsByClient.set(client, clientStreams + 1);
+    openStreams += 1;
+    reply.raw.once('close', () => {
+      openStreams -= 1;
+      const left = (streamsByClient.get(client) ?? 1) - 1;
+      if (left > 0) streamsByClient.set(client, left);
+      else streamsByClient.delete(client);
+    });
 
     const stream = openEventStream(request, reply);
     stream.send('status', job.toPublicJSON());

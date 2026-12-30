@@ -64,7 +64,7 @@ Parti da [.env.homeserver.example](.env.homeserver.example), copialo in
 
 | Variabile | Valore |
 |---|---|
-| `NODE_ENV` | `production` — sotto questo valore il backend **rifiuta di partire** senza credenziali admin e token hardware, e vieta il provider di pagamento finto |
+| `NODE_ENV` | `production`, che è anche il default se manca. Il backend **rifiuta di partire** senza credenziali admin e token hardware, e vieta il provider di pagamento finto |
 | `BACKEND_BIND_IP` | l'IP LAN dell'home server, così il Pi lo raggiunge. Lasciato a `127.0.0.1` la porta non esce dalla macchina |
 | `PUBLIC_BASE_URL` / `CORS_ORIGIN` | `https://<dominio>` |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | credenziali della dashboard di moderazione |
@@ -76,6 +76,7 @@ Parti da [.env.homeserver.example](.env.homeserver.example), copialo in
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | dalla dashboard Stripe, solo con `PAYMENT_PROVIDER=stripe` |
 | `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` | dall'app REST sul developer dashboard, solo con `PAYMENT_PROVIDER=paypal` |
 | `PAYPAL_WEBHOOK_ID` | l'id che PayPal assegna all'endpoint quando lo registri. Entra nella firma: se è sbagliato **ogni** notifica fallisce la verifica, e sembrerà che nessuno paghi |
+| Eventi del webhook PayPal | `CHECKOUT.ORDER.APPROVED` e `PAYMENT.CAPTURE.COMPLETED`. Senza il secondo, un incasso rimasto in sospeso viene accreditato ma non stampa mai |
 | `PAYPAL_ENVIRONMENT` | `live` o `sandbox` |
 | `MODERATION_LLM_*` | `MODERATION_LLM_PROVIDER=none` se non vuoi l'LLM: la coda resta tutta manuale |
 
@@ -131,6 +132,10 @@ la topologia. Se ti ritrovi a fare port forwarding, hai sbagliato strada.
 
 La Basic auth è il pavimento, non la porta blindata. Access mette un'autenticazione vera
 davanti al pannello di moderazione, e costa cinque minuti.
+
+**Questo passo è obbligatorio per usare il pannello.** nginx inoltra `/api/admin/` solo se
+l'hostname comincia con `admin.`: dal dominio pubblico risponde 404. Così chi non passa da
+Access non può nemmeno consumare i tentativi di login, che sono condivisi.
 
 > **Attenzione, è una trappola:** una Access application configurata sul **path** `/admin`
 > non scatterebbe **mai**. Il router del frontend è hash-based, quindi il pannello vive su
@@ -505,7 +510,7 @@ Lo stesso context serve per qualsiasi altro comando: basta anteporre `--context 
 ## 6. Verifica end-to-end
 
 1. Apri `https://<dominio>` e invia un messaggio.
-2. Vai su `#/admin`, autenticati con `ADMIN_USER` / `ADMIN_PASSWORD`, approva.
+2. Vai su `https://admin.<dominio>/#/admin`, autenticati con `ADMIN_USER` / `ADMIN_PASSWORD`, approva.
 3. Dalla bacheca premi **Stampa questo** e completa il pagamento con le credenziali di test del provider configurato (carta di prova su Stripe, buyer di sandbox su PayPal).
 4. Guarda `journalctl -u inkless-hardware -f` sul Pi: il lavoro arriva, la carta esce.
 5. La pagina del lavoro si aggiorna da sola fino a `completato`.
@@ -537,7 +542,8 @@ lo descrivono.
 | Sintomo | Causa quasi sempre |
 |---|---|
 | `hardwareOnline: false` con il demone acceso | `HARDWARE_TOKEN` diverso tra le due macchine, oppure `BACKEND_BIND_IP` lasciato a `127.0.0.1` |
-| Il backend non parte, `Missing required environment variable` | in `NODE_ENV=production` mancano `ADMIN_USER`, `ADMIN_PASSWORD` o `HARDWARE_TOKEN`. È voluto |
+| Il backend non parte, `Missing required environment variable` | mancano o sono vuoti `ADMIN_USER`, `ADMIN_PASSWORD`, `HARDWARE_TOKEN` o `CORS_ORIGIN`. È voluto. Senza `NODE_ENV` vale `production` |
+| La dashboard admin risponde "Richiesta fallita" | la stai aprendo dal dominio pubblico: funziona solo da `https://admin.<dominio>/#/admin` (passo 2.1) |
 | Compose pubblica sulla porta sbagliata | manca `--env-file .env.homeserver` |
 | `usb.core.NoBackendError` o accesso negato | regola udev assente, oppure l'utente non è in `plugdev`. Serve un logout o un `udevadm trigger` |
 | La stampante sparisce dopo averla staccata | è esattamente ciò che la regola udev previene: verifica che vendor e product id siano quelli giusti |

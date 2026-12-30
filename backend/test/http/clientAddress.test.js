@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { composeApp } from '../../src/composition.js';
 import { loadConfig } from '../../src/config/env.js';
+import { networkOf } from '../../src/http/clientAddress.js';
 import { buildServer } from '../../src/http/server.js';
 
 /** @type {any} */
@@ -120,5 +121,62 @@ describe('GET /api/admin/hardware', () => {
     const response = await server.inject({ method: 'GET', url: '/health' });
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().hardwareOnline, undefined);
+  });
+});
+
+describe('IPv6 visitors', () => {
+  it('share one budget per /64', async () => {
+    assert.equal((await submit({ 'cf-connecting-ip': '2001:db8:1:2::1' })).statusCode, 201);
+    assert.equal((await submit({ 'cf-connecting-ip': '2001:db8:1:2:a:b:c:d' })).statusCode, 201);
+    assert.equal((await submit({ 'cf-connecting-ip': '2001:db8:1:2::ffff' })).statusCode, 429);
+    assert.equal((await submit({ 'cf-connecting-ip': '2001:db8:1:3::1' })).statusCode, 201);
+  });
+
+  it('are recognised however the address is written', () => {
+    assert.equal(networkOf('2001:0DB8:0001:0002:0000:0000:0000:0001'), '2001:db8:1:2::/64');
+    assert.equal(networkOf('2001:db8:1:2::9'), '2001:db8:1:2::/64');
+    assert.equal(networkOf('::1'), '0:0:0:0::/64');
+    assert.equal(networkOf('fe80::1%en0'), 'fe80:0:0:0::/64');
+  });
+
+  it('do not change how IPv4 is counted', () => {
+    assert.equal(networkOf('203.0.113.7'), '203.0.113.7');
+    assert.equal(networkOf('::ffff:203.0.113.7'), '203.0.113.7');
+    assert.equal(networkOf('unknown'), 'unknown');
+  });
+});
+
+describe('job page streams', () => {
+  it('are capped per visitor and released when closed', async () => {
+    const { message } = await app.submitMessage.execute({ text: 'un messaggio innocuo' });
+    const { job } = await app.requestPrint.execute({ messageId: message.id, amountCents: 100 });
+    await server.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = /** @type {import('node:net').AddressInfo} */ (server.server.address());
+
+    const abort = new AbortController();
+    /** @param {string} visitor @param {AbortSignal} [signal] */
+    const open = (visitor, signal = abort.signal) =>
+      fetch(`http://127.0.0.1:${port}/api/jobs/${job.id}/stream`, {
+        signal,
+        headers: { 'cf-connecting-ip': visitor }
+      });
+
+    try {
+      const first = new AbortController();
+      assert.equal((await open('203.0.113.1', first.signal)).status, 200);
+      for (let i = 0; i < 9; i += 1) assert.equal((await open('203.0.113.1')).status, 200);
+      assert.equal((await open('203.0.113.1')).status, 429);
+      assert.equal((await open('203.0.113.2')).status, 200);
+
+      first.abort();
+      let status = 429;
+      for (let i = 0; i < 40 && status === 429; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        status = (await open('203.0.113.1')).status;
+      }
+      assert.equal(status, 200);
+    } finally {
+      abort.abort();
+    }
   });
 });
